@@ -1,68 +1,23 @@
 import React, { useEffect, useMemo, useState } from "react";
+import {
+  ANIMALS,
+  BAKERY_RECIPES,
+  CROPS,
+  FEED_RECIPES,
+  GRID_SIZE,
+  PRODUCTS,
+  addInventory,
+  canAffordIngredients,
+  emptyAnimals,
+  emptyFarm,
+  getProductionRemaining,
+  idleBakery,
+  idleFeedMill,
+  isProductionReady,
+  spendIngredients,
+} from "./gameLoop.js";
 
 const SAVE_KEY = "sproutstead-save-v1";
-const GRID_SIZE = 36;
-
-const CROPS = {
-  wheat: {
-    name: "Wheat",
-    icon: "🌾",
-    seedCost: 4,
-    sellValue: 8,
-    growthMs: 22000,
-    xp: 6,
-    unlockLevel: 1,
-    color: "#f7cf58",
-  },
-  corn: {
-    name: "Corn",
-    icon: "🌽",
-    seedCost: 9,
-    sellValue: 18,
-    growthMs: 45000,
-    xp: 10,
-    unlockLevel: 2,
-    color: "#ffd84a",
-  },
-  carrot: {
-    name: "Carrot",
-    icon: "🥕",
-    seedCost: 12,
-    sellValue: 25,
-    growthMs: 65000,
-    xp: 14,
-    unlockLevel: 3,
-    color: "#f28b35",
-  },
-  tomato: {
-    name: "Tomato",
-    icon: "🍅",
-    seedCost: 18,
-    sellValue: 38,
-    growthMs: 85000,
-    xp: 18,
-    unlockLevel: 4,
-    color: "#e94d45",
-  },
-  strawberry: {
-    name: "Strawberry",
-    icon: "🍓",
-    seedCost: 25,
-    sellValue: 55,
-    growthMs: 110000,
-    xp: 25,
-    unlockLevel: 5,
-    color: "#dd3e64",
-  },
-};
-
-const PRODUCTS = {
-  bread: {
-    name: "Bread",
-    icon: "🍞",
-    sellValue: 32,
-  },
-};
 
 const ACTIONS = [
   { id: "plant", label: "Plant", icon: "🌱" },
@@ -70,15 +25,6 @@ const ACTIONS = [
   { id: "harvest", label: "Harvest", icon: "🧺" },
   { id: "clear", label: "Clear", icon: "🧹" },
 ];
-
-function emptyFarm() {
-  return Array.from({ length: GRID_SIZE }, () => ({
-    crop: null,
-    plantedAt: null,
-    growthMs: null,
-    watered: false,
-  }));
-}
 
 function xpToReachLevel(level) {
   return Math.round(90 * Math.pow(level - 1, 1.22));
@@ -133,8 +79,46 @@ function initialState() {
     inventory: {},
     seeds: { wheat: 5 },
     orders: initialOrders(1),
-    bakery: { status: "idle", startedAt: null },
+    feedMill: idleFeedMill(),
+    animals: emptyAnimals(),
+    bakery: idleBakery(),
   };
+}
+
+function normalizeBakery(savedBakery) {
+  if (!savedBakery) return idleBakery();
+  if (savedBakery.status === "baking" && BAKERY_RECIPES[savedBakery.recipeId || "bread"]) {
+    return {
+      status: "baking",
+      recipeId: savedBakery.recipeId || "bread",
+      startedAt: savedBakery.startedAt || null,
+    };
+  }
+  return idleBakery();
+}
+
+function normalizeFeedMill(savedFeedMill) {
+  if (!savedFeedMill || savedFeedMill.status !== "crafting") return idleFeedMill();
+  if (!FEED_RECIPES[savedFeedMill.recipeId]) return idleFeedMill();
+  return {
+    status: "crafting",
+    recipeId: savedFeedMill.recipeId || null,
+    startedAt: savedFeedMill.startedAt || null,
+  };
+}
+
+function normalizeAnimals(savedAnimals) {
+  const base = emptyAnimals();
+  if (!savedAnimals || typeof savedAnimals !== "object") return base;
+  return Object.fromEntries(
+    Object.keys(ANIMALS).map((animalId) => [
+      animalId,
+      {
+        count: Math.max(0, Number(savedAnimals[animalId]?.count || 0)),
+        fedAt: savedAnimals[animalId]?.fedAt || null,
+      },
+    ])
+  );
 }
 
 function loadGame() {
@@ -158,7 +142,9 @@ function loadGame() {
         Array.isArray(saved.orders) && saved.orders.length === 3
           ? saved.orders
           : initialOrders(levelFromXp(xp)),
-      bakery: saved.bakery || { status: "idle", startedAt: null },
+      feedMill: normalizeFeedMill(saved.feedMill),
+      animals: normalizeAnimals(saved.animals),
+      bakery: normalizeBakery(saved.bakery),
     };
   } catch {
     return initialState();
@@ -170,6 +156,15 @@ function formatTime(ms) {
   const minutes = Math.floor(safe / 60);
   const seconds = safe % 60;
   return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
+}
+
+function formatIngredients(inputs) {
+  return Object.entries(inputs)
+    .map(([itemId, qty]) => {
+      const item = CROPS[itemId] || PRODUCTS[itemId];
+      return `${qty} ${item?.name || itemId}`;
+    })
+    .join(" + ");
 }
 
 export default function App() {
@@ -209,13 +204,23 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
+  const activeFeedRecipe = game.feedMill.recipeId ? FEED_RECIPES[game.feedMill.recipeId] : null;
+  const feedReady = useMemo(() => {
+    return (
+      game.feedMill.status === "crafting" &&
+      activeFeedRecipe &&
+      isProductionReady(game.feedMill.startedAt, activeFeedRecipe.durationMs, now)
+    );
+  }, [activeFeedRecipe, game.feedMill, now]);
+
+  const activeBakeryRecipe = game.bakery.recipeId ? BAKERY_RECIPES[game.bakery.recipeId] : null;
   const bakeryReady = useMemo(() => {
     return (
       game.bakery.status === "baking" &&
-      game.bakery.startedAt &&
-      now - game.bakery.startedAt >= 30000
+      activeBakeryRecipe &&
+      isProductionReady(game.bakery.startedAt, activeBakeryRecipe.durationMs, now)
     );
-  }, [game.bakery, now]);
+  }, [activeBakeryRecipe, game.bakery, now]);
 
   function notify(message) {
     setToasts((prev) => [
@@ -372,28 +377,149 @@ export default function App() {
     notify(`Order complete! +${order.coins} coins, +${order.xp} XP`);
   }
 
-  function startBakery() {
-    if (game.bakery.status === "baking" && !bakeryReady) return notify("Bread is still baking.");
-    if ((game.inventory.wheat || 0) < 2) return notify("Bakery needs 2 Wheat.");
+  function startFeed(recipeId) {
+    const recipe = FEED_RECIPES[recipeId];
+    if (!recipe) return;
+    if (game.feedMill.status === "crafting") {
+      return notify(
+        feedReady
+          ? "Collect the finished feed first."
+          : `${activeFeedRecipe?.name || "Feed"} is still milling.`
+      );
+    }
+    if (!canAffordIngredients(recipe.inputs, game.inventory)) {
+      return notify(`Feed mill needs ${formatIngredients(recipe.inputs)}.`);
+    }
 
     setGame((prev) => ({
       ...prev,
-      inventory: { ...prev.inventory, wheat: (prev.inventory.wheat || 0) - 2 },
-      bakery: { status: "baking", startedAt: Date.now() },
+      inventory: spendIngredients(prev.inventory, recipe.inputs),
+      feedMill: { status: "crafting", recipeId, startedAt: Date.now() },
     }));
-    notify("Bread started in the bakery.");
+    notify(`${recipe.name} started in the feed mill.`);
   }
 
-  function collectBread() {
-    if (!bakeryReady) return notify("Bread is not ready yet.");
+  function collectFeed() {
+    if (!feedReady || !activeFeedRecipe) return notify("Feed is not ready yet.");
+    const product = PRODUCTS[activeFeedRecipe.output];
     setGame((prev) => ({
       ...prev,
-      inventory: { ...prev.inventory, bread: (prev.inventory.bread || 0) + 1 },
-      xp: prev.xp + 8,
-      level: levelFromXp(prev.xp + 8),
-      bakery: { status: "idle", startedAt: null },
+      inventory: addInventory(prev.inventory, activeFeedRecipe.output, activeFeedRecipe.outputQty),
+      xp: prev.xp + activeFeedRecipe.xp,
+      level: levelFromXp(prev.xp + activeFeedRecipe.xp),
+      feedMill: idleFeedMill(),
     }));
-    notify("Collected 1 Bread. +8 XP");
+    notify(`Collected ${activeFeedRecipe.outputQty} ${product.name}. +${activeFeedRecipe.xp} XP`);
+  }
+
+  function buyAnimal(animalId) {
+    const animal = ANIMALS[animalId];
+    if (!animal) return;
+    if (animal.unlockLevel > level) {
+      return notify(`${animal.name}s unlock at level ${animal.unlockLevel}.`);
+    }
+    if (game.coins < animal.cost) return notify("Not enough coins.");
+
+    setGame((prev) => ({
+      ...prev,
+      coins: prev.coins - animal.cost,
+      animals: {
+        ...prev.animals,
+        [animalId]: {
+          ...prev.animals[animalId],
+          count: (prev.animals[animalId]?.count || 0) + 1,
+        },
+      },
+    }));
+    notify(`Bought 1 ${animal.name}.`);
+  }
+
+  function animalIsReady(animalId) {
+    const animal = ANIMALS[animalId];
+    const state = game.animals[animalId];
+    return (
+      state?.count > 0 &&
+      state.fedAt &&
+      isProductionReady(state.fedAt, animal.durationMs, now)
+    );
+  }
+
+  function feedAnimal(animalId) {
+    const animal = ANIMALS[animalId];
+    const state = game.animals[animalId];
+    if (!animal || !state?.count) return notify(`Buy a ${animal?.name || "animal"} first.`);
+    if (state.fedAt && !animalIsReady(animalId)) return notify(`${animal.name}s are already fed.`);
+    if ((game.inventory[animal.feed] || 0) < 1) {
+      return notify(`${animal.name}s need ${PRODUCTS[animal.feed].name}.`);
+    }
+
+    setGame((prev) => ({
+      ...prev,
+      inventory: { ...prev.inventory, [animal.feed]: (prev.inventory[animal.feed] || 0) - 1 },
+      animals: {
+        ...prev.animals,
+        [animalId]: { ...prev.animals[animalId], fedAt: Date.now() },
+      },
+    }));
+    notify(`${animal.name}s are fed.`);
+  }
+
+  function collectAnimalProduct(animalId) {
+    const animal = ANIMALS[animalId];
+    if (!animalIsReady(animalId)) return notify(`${animal.name}s are not ready yet.`);
+    const product = PRODUCTS[animal.product];
+    const count = game.animals[animalId]?.count || 0;
+
+    setGame((prev) => ({
+      ...prev,
+      inventory: addInventory(prev.inventory, animal.product, count),
+      xp: prev.xp + animal.xp * count,
+      level: levelFromXp(prev.xp + animal.xp * count),
+      animals: {
+        ...prev.animals,
+        [animalId]: { ...prev.animals[animalId], fedAt: null },
+      },
+    }));
+    notify(`Collected ${count} ${product.name}. +${animal.xp * count} XP`);
+  }
+
+  function startBakery(recipeId) {
+    const recipe = BAKERY_RECIPES[recipeId];
+    if (!recipe) return;
+    if (game.bakery.status === "baking") {
+      return notify(
+        bakeryReady
+          ? "Collect the finished bakery recipe first."
+          : `${activeBakeryRecipe?.name || "Recipe"} is still baking.`
+      );
+    }
+    if (!canAffordIngredients(recipe.inputs, game.inventory)) {
+      return notify(`Bakery needs ${formatIngredients(recipe.inputs)}.`);
+    }
+
+    setGame((prev) => ({
+      ...prev,
+      inventory: spendIngredients(prev.inventory, recipe.inputs),
+      bakery: { status: "baking", recipeId, startedAt: Date.now() },
+    }));
+    notify(`${recipe.name} started in the bakery.`);
+  }
+
+  function collectBakery() {
+    if (!bakeryReady || !activeBakeryRecipe) return notify("Bakery recipe is not ready yet.");
+    const product = PRODUCTS[activeBakeryRecipe.output];
+    setGame((prev) => ({
+      ...prev,
+      inventory: addInventory(
+        prev.inventory,
+        activeBakeryRecipe.output,
+        activeBakeryRecipe.outputQty
+      ),
+      xp: prev.xp + activeBakeryRecipe.xp,
+      level: levelFromXp(prev.xp + activeBakeryRecipe.xp),
+      bakery: idleBakery(),
+    }));
+    notify(`Collected ${product.name}. +${activeBakeryRecipe.xp} XP`);
   }
 
   function resetFarm() {
@@ -557,7 +683,7 @@ export default function App() {
           </section>
 
           <section className="panel">
-            <h2>Sell Crops</h2>
+            <h2>Sell Goods</h2>
             <div className="list">
               {[...Object.entries(CROPS), ...Object.entries(PRODUCTS)].map(([id, item]) => {
                 const count = game.inventory[id] || 0;
@@ -578,33 +704,152 @@ export default function App() {
             </div>
           </section>
 
+          <section className="panel production">
+            <h2>Feed Mill</h2>
+            {game.feedMill.status === "crafting" && activeFeedRecipe && (
+              <div className="activeJob">
+                <strong>{PRODUCTS[activeFeedRecipe.output].icon} {activeFeedRecipe.name}</strong>
+                <small>
+                  {feedReady
+                    ? "Ready to collect!"
+                    : `${formatTime(
+                        getProductionRemaining(
+                          game.feedMill.startedAt,
+                          activeFeedRecipe.durationMs,
+                          now
+                        )
+                      )} left`}
+                </small>
+                <button className="wide" disabled={!feedReady} onClick={collectFeed}>
+                  Collect Feed
+                </button>
+              </div>
+            )}
+            <div className="recipeList">
+              {Object.entries(FEED_RECIPES).map(([id, recipe]) => {
+                const busy = game.feedMill.status === "crafting";
+                const canCraft = canAffordIngredients(recipe.inputs, game.inventory);
+                return (
+                  <div key={id} className="recipeRow">
+                    <div>
+                      <strong>
+                        {PRODUCTS[recipe.output].icon} {recipe.name}
+                      </strong>
+                      <small>
+                        {formatIngredients(recipe.inputs)} → {recipe.outputQty}{" "}
+                        {PRODUCTS[recipe.output].name} · {formatTime(recipe.durationMs)}
+                      </small>
+                    </div>
+                    <button disabled={busy || !canCraft} onClick={() => startFeed(id)}>
+                      Mill
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="panel animals">
+            <h2>Animals</h2>
+            <div className="recipeList">
+              {Object.entries(ANIMALS).map(([id, animal]) => {
+                const state = game.animals[id] || { count: 0, fedAt: null };
+                const locked = animal.unlockLevel > level;
+                const ready = animalIsReady(id);
+                const fed = state.fedAt && !ready;
+                return (
+                  <div key={id} className={`animalRow ${locked ? "locked" : ""}`}>
+                    <div className="animalTop">
+                      <strong>
+                        {locked ? "🔒" : animal.icon} {animal.name}s
+                      </strong>
+                      <span>Owned {state.count}</span>
+                    </div>
+                    <small>
+                      Eats {PRODUCTS[animal.feed].name} → {PRODUCTS[animal.product].name} ·{" "}
+                      {formatTime(animal.durationMs)}
+                    </small>
+                    {fed && (
+                      <small>
+                        Ready in{" "}
+                        {formatTime(getProductionRemaining(state.fedAt, animal.durationMs, now))}
+                      </small>
+                    )}
+                    <div className="animalActions">
+                      <button disabled={locked || game.coins < animal.cost} onClick={() => buyAnimal(id)}>
+                        {locked ? `Lvl ${animal.unlockLevel}` : `Buy ${animal.cost}`}
+                      </button>
+                      <button
+                        disabled={state.count <= 0 || Boolean(fed) || (game.inventory[animal.feed] || 0) <= 0}
+                        onClick={() => feedAnimal(id)}
+                      >
+                        Feed
+                      </button>
+                      <button disabled={!ready} onClick={() => collectAnimalProduct(id)}>
+                        Collect
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
           <section className="panel bakery">
             <h2>Bakery</h2>
-            <div className="bakeryScene">
+            {game.bakery.status === "baking" && activeBakeryRecipe && (
+              <div className="bakeryScene">
+                <div className={bakeryReady ? "oven readyOven" : "oven"}>🔥</div>
+                <div>
+                  <strong>{activeBakeryRecipe.name}</strong>
+                  <p>
+                    {bakeryReady
+                      ? "Fresh from the oven."
+                      : `${formatTime(
+                          getProductionRemaining(
+                            game.bakery.startedAt,
+                            activeBakeryRecipe.durationMs,
+                            now
+                          )
+                        )} left`}
+                  </p>
+                </div>
+              </div>
+            )}
+            {bakeryReady && (
+              <button className="wide collectButton" onClick={collectBakery}>
+                Collect {activeBakeryRecipe.name}
+              </button>
+            )}
+            <div className="recipeList">
+              {Object.entries(BAKERY_RECIPES).map(([id, recipe]) => {
+                const busy = game.bakery.status === "baking";
+                const canBake = canAffordIngredients(recipe.inputs, game.inventory);
+                return (
+                  <div key={id} className="recipeRow">
+                    <div>
+                      <strong>
+                        {PRODUCTS[recipe.output].icon} {recipe.name}
+                      </strong>
+                      <small>
+                        {formatIngredients(recipe.inputs)} → {PRODUCTS[recipe.output].name} ·{" "}
+                        {formatTime(recipe.durationMs)}
+                      </small>
+                    </div>
+                    <button disabled={busy || !canBake} onClick={() => startBakery(id)}>
+                      Bake
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="bakeryScene idleBakeryScene">
               <div className={bakeryReady ? "oven readyOven" : "oven"}>🔥</div>
               <div>
                 <strong>Sunny Loaf Oven</strong>
-                <p>Turns 2 Wheat into 1 Bread in 30 seconds.</p>
-                {game.bakery.status === "baking" && (
-                  <small>
-                    {bakeryReady
-                      ? "Bread is ready!"
-                      : `${formatTime(30000 - (now - game.bakery.startedAt))} left`}
-                  </small>
-                )}
+                <p>Turns farm goods into breads, sweets, and dairy recipes.</p>
               </div>
             </div>
-            <button
-              className="wide"
-              onClick={bakeryReady ? collectBread : startBakery}
-              disabled={game.bakery.status === "baking" && !bakeryReady}
-            >
-              {bakeryReady
-                ? "Collect Bread"
-                : game.bakery.status === "baking"
-                  ? "Baking..."
-                  : "Bake Bread"}
-            </button>
           </section>
 
           <section className="panel orders">
@@ -799,6 +1044,9 @@ small {
 .toolButton,
 .seedButton,
 .shopRow button,
+.recipeRow button,
+.animalActions button,
+.activeJob button,
 .orderCard button,
 .bakery button,
 .ghost {
@@ -814,6 +1062,9 @@ small {
 .toolButton:hover,
 .seedButton:hover,
 .shopRow button:hover:not(:disabled),
+.recipeRow button:hover:not(:disabled),
+.animalActions button:hover:not(:disabled),
+.activeJob button:hover:not(:disabled),
 .orderCard button:hover:not(:disabled),
 .bakery button:hover:not(:disabled),
 .ghost:hover {
@@ -1055,11 +1306,92 @@ small {
   white-space: nowrap;
 }
 
+.recipeList,
+.activeJob {
+  display: grid;
+  gap: 10px;
+}
+
+.activeJob {
+  margin-bottom: 12px;
+  padding: 11px;
+  border-radius: 16px;
+  background: #eef6c5;
+  border: 1px solid rgba(111, 126, 65, .16);
+}
+
+.recipeRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 15px;
+  background: rgba(255,255,255,.42);
+  border: 1px solid rgba(111, 126, 65, .12);
+}
+
+.recipeRow div,
+.animalRow {
+  display: grid;
+  gap: 3px;
+}
+
+.recipeRow button,
+.animalActions button {
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+
+.animalRow {
+  padding: 11px;
+  border-radius: 16px;
+  background: #fff7d2;
+  border: 1px solid rgba(118, 103, 55, .18);
+}
+
+.animalRow.locked {
+  filter: grayscale(.35);
+}
+
+.animalTop,
+.animalActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.animalTop {
+  justify-content: space-between;
+}
+
+.animalTop span {
+  color: #47733e;
+  font-size: .78rem;
+  font-weight: 800;
+}
+
+.animalActions {
+  flex-wrap: wrap;
+}
+
+.animalActions button {
+  flex: 1;
+}
+
 .bakeryScene {
   display: grid;
   grid-template-columns: 58px 1fr;
   gap: 12px;
   align-items: center;
+  margin-bottom: 12px;
+}
+
+.idleBakeryScene {
+  margin: 12px 0 0;
+}
+
+.collectButton {
   margin-bottom: 12px;
 }
 

@@ -172,10 +172,133 @@ function formatTime(ms) {
   return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
 }
 
+function formatPercent(value) {
+  return `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%`;
+}
+
+function getActionPreview({ mode, tile, status, crop, selectedCrop, seeds, level }) {
+  const selectedSeed = CROPS[selectedCrop];
+
+  if (!tile) return "Select a plot to preview the next action.";
+
+  if (mode === "plant") {
+    if (tile.crop) return "This plot is occupied. Pick an empty plot to plant.";
+    if (!selectedSeed) return "Choose a seed before planting.";
+    if (selectedSeed.unlockLevel > level) {
+      return `${selectedSeed.name} unlocks at level ${selectedSeed.unlockLevel}.`;
+    }
+    if ((seeds[selectedCrop] || 0) <= 0) return `Buy more ${selectedSeed.name} seeds first.`;
+    return `Plant 1 ${selectedSeed.name} seed. Expected harvest: 1 ${selectedSeed.name}, +${selectedSeed.xp} XP.`;
+  }
+
+  if (!tile.crop || !crop) return "This plot is empty. Switch to Plant to use it.";
+
+  if (mode === "water") {
+    if (status.stage === "ready") return `${crop.name} is already ready to harvest.`;
+    if (tile.watered) return `${crop.name} has already been watered.`;
+    return `Water ${crop.name} to shorten the remaining grow time.`;
+  }
+
+  if (mode === "harvest") {
+    if (status.stage !== "ready") return `${crop.name} needs ${formatTime(status.remaining)} more.`;
+    return `Harvest 1 ${crop.name}. Reward: +${crop.xp} XP and inventory worth ${crop.sellValue} coins.`;
+  }
+
+  if (mode === "clear") return `Clear ${crop.name}. The crop and seed will be lost.`;
+
+  return "Choose a tool to preview its action.";
+}
+
+function TileInspector({ tileIndex, tile, status, crop, actionPreview }) {
+  const hasSelection = tileIndex !== null && tile;
+  const cropName = crop?.name || (hasSelection ? "Empty Plot" : "No Plot Selected");
+  const growth = crop ? formatPercent(status.progress) : "0%";
+  const timeRemaining = crop
+    ? status.stage === "ready"
+      ? "Ready now"
+      : formatTime(status.remaining)
+    : hasSelection
+      ? "Ready for seed"
+      : "Select a plot";
+  const watered = crop ? (tile.watered ? "Watered" : "Dry") : "Not planted";
+  const reward = crop ? `1 ${crop.name}, +${crop.xp} XP, ${crop.sellValue} coin value` : "None yet";
+
+  return (
+    <section className="inspector panel" aria-live="polite">
+      <div className="inspectorTop">
+        <div>
+          <h2>Tile Inspector</h2>
+          <p>{hasSelection ? `Plot ${tileIndex + 1}` : "Pick any plot on the field"}</p>
+        </div>
+        <span className={`statusBadge ${status.stage}`}>{status.stage}</span>
+      </div>
+
+      <div className="inspectorGrid">
+        <div>
+          <small>Crop</small>
+          <strong>{cropName}</strong>
+        </div>
+        <div>
+          <small>Growth</small>
+          <strong>{growth}</strong>
+        </div>
+        <div>
+          <small>Time Left</small>
+          <strong>{timeRemaining}</strong>
+        </div>
+        <div>
+          <small>Water</small>
+          <strong>{watered}</strong>
+        </div>
+      </div>
+
+      <div className="rewardLine">
+        <small>Expected Harvest</small>
+        <strong>{reward}</strong>
+      </div>
+
+      <div className="actionPreview">
+        <small>Action Preview</small>
+        <strong>{actionPreview}</strong>
+      </div>
+    </section>
+  );
+}
+
+function FarmTile({ index, tile, status, crop, selected, onClick }) {
+  const title = crop
+    ? `${crop.name}: ${status.stage === "ready" ? "Ready" : `${formatPercent(status.progress)} grown`}`
+    : "Empty soil";
+
+  return (
+    <button
+      className={`tile ${status.stage} ${tile.watered ? "watered" : ""} ${selected ? "selected" : ""}`}
+      onClick={onClick}
+      title={title}
+      aria-label={`Plot ${index + 1}. ${title}${tile.watered ? ". Watered" : ""}.`}
+      aria-pressed={selected}
+    >
+      <span className="soilGrain" />
+      {crop && (
+        <>
+          <span className="cropArt" style={{ "--crop-color": crop.color }}>
+            {status.stage === "sprout" ? "🌱" : crop.icon}
+          </span>
+          {tile.watered && <span className="waterDrop">💧</span>}
+          <span className="growthBar">
+            <i style={{ width: `${status.progress * 100}%` }} />
+          </span>
+        </>
+      )}
+    </button>
+  );
+}
+
 export default function App() {
   const [game, setGame] = useState(loadGame);
   const [mode, setMode] = useState("plant");
   const [selectedCrop, setSelectedCrop] = useState("wheat");
+  const [selectedTileIndex, setSelectedTileIndex] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [toasts, setToasts] = useState([]);
 
@@ -234,7 +357,26 @@ export default function App() {
     return { stage: "sprout", progress, remaining };
   }
 
+  const selectedTile =
+    selectedTileIndex !== null && game.farm[selectedTileIndex]
+      ? game.farm[selectedTileIndex]
+      : null;
+  const selectedTileStatus = selectedTile
+    ? getTileStatus(selectedTile)
+    : { stage: "empty", progress: 0, remaining: 0 };
+  const selectedTileCrop = selectedTile?.crop ? CROPS[selectedTile.crop] : null;
+  const actionPreview = getActionPreview({
+    mode,
+    tile: selectedTile,
+    status: selectedTileStatus,
+    crop: selectedTileCrop,
+    selectedCrop,
+    seeds: game.seeds,
+    level,
+  });
+
   function handleTileClick(index) {
+    setSelectedTileIndex(index);
     const tile = game.farm[index];
 
     if (mode === "plant") {
@@ -402,6 +544,7 @@ export default function App() {
     setGame(initialState());
     setSelectedCrop("wheat");
     setMode("plant");
+    setSelectedTileIndex(null);
     notify("Farm reset.");
   }
 
@@ -473,7 +616,10 @@ export default function App() {
           <div className="farmHeader">
             <div>
               <h2>Home Field</h2>
-              <p>Selected: {ACTIONS.find((a) => a.id === mode)?.label}</p>
+              <p>
+                Tool: {ACTIONS.find((a) => a.id === mode)?.label} · Seed:{" "}
+                {CROPS[selectedCrop]?.name}
+              </p>
             </div>
             <button className="danger ghost" onClick={resetFarm}>
               Reset Farm
@@ -486,36 +632,26 @@ export default function App() {
               const crop = tile.crop ? CROPS[tile.crop] : null;
 
               return (
-                <button
+                <FarmTile
                   key={index}
-                  className={`tile ${status.stage} ${tile.watered ? "watered" : ""}`}
+                  index={index}
+                  tile={tile}
+                  status={status}
+                  crop={crop}
+                  selected={selectedTileIndex === index}
                   onClick={() => handleTileClick(index)}
-                  title={
-                    crop
-                      ? `${crop.name}: ${
-                          status.stage === "ready"
-                            ? "Ready"
-                            : `${Math.round(status.progress * 100)}% grown`
-                        }`
-                      : "Empty soil"
-                  }
-                >
-                  <span className="soilGrain" />
-                  {crop && (
-                    <>
-                      <span className="cropArt" style={{ "--crop-color": crop.color }}>
-                        {status.stage === "sprout" ? "🌱" : crop.icon}
-                      </span>
-                      {tile.watered && <span className="waterDrop">💧</span>}
-                      <span className="growthBar">
-                        <i style={{ width: `${status.progress * 100}%` }} />
-                      </span>
-                    </>
-                  )}
-                </button>
+                />
               );
             })}
           </div>
+
+          <TileInspector
+            tileIndex={selectedTileIndex}
+            tile={selectedTile}
+            status={selectedTileStatus}
+            crop={selectedTileCrop}
+            actionPreview={actionPreview}
+          />
         </section>
 
         <aside className="sidePanel">
@@ -659,8 +795,9 @@ body {
   margin: 0;
   min-width: 320px;
   background:
-    radial-gradient(circle at top left, rgba(255,255,255,.8), transparent 28rem),
-    linear-gradient(135deg, #d7f2bf 0%, #a8df9a 48%, #8bcf9f 100%);
+    radial-gradient(circle at top left, rgba(255,255,255,.84), transparent 28rem),
+    radial-gradient(circle at bottom right, rgba(255, 221, 137, .28), transparent 32rem),
+    linear-gradient(135deg, #d9efbd 0%, #a8dc94 45%, #83caa4 100%);
   color: #2e3426;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
@@ -669,6 +806,7 @@ button {
   border: 0;
   font: inherit;
   cursor: pointer;
+  min-width: 0;
 }
 
 button:disabled {
@@ -691,7 +829,7 @@ button:disabled {
   padding: 18px 20px;
   background: rgba(255, 252, 232, .92);
   border: 2px solid rgba(90, 122, 54, .18);
-  border-radius: 22px;
+  border-radius: 20px;
   box-shadow: 0 18px 40px rgba(60, 84, 42, .16);
 }
 
@@ -732,7 +870,7 @@ small {
 .levelBox {
   background: #fff9d6;
   border: 1px solid rgba(109, 116, 63, .18);
-  border-radius: 16px;
+  border-radius: 14px;
   padding: 10px 12px;
   box-shadow: inset 0 -2px rgba(104, 77, 28, .08);
 }
@@ -775,7 +913,7 @@ small {
 .farmWrap {
   background: rgba(255, 252, 232, .9);
   border: 2px solid rgba(90, 122, 54, .16);
-  border-radius: 22px;
+  border-radius: 20px;
   box-shadow: 0 14px 32px rgba(60, 84, 42, .14);
 }
 
@@ -802,11 +940,13 @@ small {
 .orderCard button,
 .bakery button,
 .ghost {
-  border-radius: 14px;
+  min-height: 42px;
+  border-radius: 12px;
   padding: 10px 12px;
   background: #f6e2a0;
   color: #3f3b25;
   font-weight: 800;
+  line-height: 1.1;
   box-shadow: inset 0 -3px rgba(117, 83, 28, .14), 0 4px 0 rgba(99, 87, 43, .1);
   transition: transform .15s ease, background .15s ease, box-shadow .15s ease;
 }
@@ -825,7 +965,8 @@ small {
 .seedButton.selected {
   background: #72c96a;
   color: #17391f;
-  outline: 3px solid rgba(255, 255, 255, .7);
+  outline: 3px solid rgba(49, 91, 53, .18);
+  box-shadow: inset 0 -3px rgba(25, 78, 38, .16), 0 0 0 2px rgba(255, 255, 255, .72);
 }
 
 .toolButton {
@@ -880,10 +1021,10 @@ small {
 
 .farmGrid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(48px, 1fr));
+  grid-template-columns: repeat(6, minmax(44px, 1fr));
   gap: clamp(7px, 1.2vw, 12px);
   padding: clamp(10px, 1.6vw, 18px);
-  border-radius: 22px;
+  border-radius: 18px;
   background:
     linear-gradient(90deg, rgba(255,255,255,.14) 1px, transparent 1px),
     linear-gradient(#92c56f, #73b664);
@@ -896,18 +1037,30 @@ small {
   aspect-ratio: 1;
   min-width: 0;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: 16px;
   background:
     radial-gradient(circle at 30% 22%, rgba(255,255,255,.18), transparent 28%),
     linear-gradient(145deg, #9b6139, #704025);
   border: 3px solid rgba(73, 47, 25, .2);
   box-shadow: inset 0 6px rgba(255,255,255,.08), inset 0 -8px rgba(59, 35, 17, .18), 0 5px 0 rgba(65, 82, 43, .18);
-  transition: transform .15s ease, filter .15s ease;
+  transition: transform .15s ease, filter .15s ease, outline-color .15s ease;
 }
 
-.tile:hover {
+.tile:hover,
+.tile:focus-visible {
   transform: translateY(-3px) scale(1.02);
   filter: brightness(1.06);
+}
+
+.tile:focus-visible {
+  outline: 3px solid #fff9d6;
+  outline-offset: 2px;
+}
+
+.tile.selected {
+  outline: 4px solid #fff4a8;
+  outline-offset: 2px;
+  filter: brightness(1.08) saturate(1.05);
 }
 
 .tile.sprout,
@@ -920,6 +1073,8 @@ small {
 
 .tile.ready {
   animation: readyPulse 1.25s infinite alternate ease-in-out;
+  border-color: rgba(255, 231, 102, .9);
+  box-shadow: inset 0 6px rgba(255,255,255,.12), inset 0 -8px rgba(59, 35, 17, .16), 0 0 0 3px rgba(255, 245, 160, .45), 0 6px 0 rgba(65, 82, 43, .18);
 }
 
 .tile.watered {
@@ -1001,6 +1156,82 @@ small {
   background: linear-gradient(90deg, #8be36f, #ffe36a);
 }
 
+.inspector {
+  margin-top: 14px;
+  background: rgba(255, 249, 214, .92);
+}
+
+.inspectorTop {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+
+.inspectorTop h2 {
+  margin-bottom: 3px;
+}
+
+.statusBadge {
+  border-radius: 999px;
+  padding: 5px 9px;
+  background: #e8dfb0;
+  color: #4b5034;
+  font-size: .72rem;
+  font-weight: 900;
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+
+.statusBadge.ready {
+  background: #ffe36a;
+  color: #5d4813;
+}
+
+.statusBadge.growing,
+.statusBadge.sprout {
+  background: #cdeca0;
+  color: #315b35;
+}
+
+.inspectorGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.inspectorGrid div,
+.rewardLine,
+.actionPreview {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255,255,255,.48);
+  border: 1px solid rgba(111, 126, 65, .12);
+}
+
+.inspectorGrid strong,
+.rewardLine strong,
+.actionPreview strong {
+  color: #315b35;
+  font-size: .9rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.rewardLine,
+.actionPreview {
+  margin-top: 9px;
+}
+
+.actionPreview {
+  background: #eef6c5;
+}
+
 .sidePanel {
   display: grid;
   gap: 14px;
@@ -1017,7 +1248,7 @@ small {
   place-items: center;
   gap: 1px;
   padding: 9px 6px;
-  border-radius: 15px;
+  border-radius: 12px;
   background: #fff6c8;
   border: 1px solid rgba(114, 104, 54, .14);
 }
@@ -1036,7 +1267,7 @@ small {
   gap: 10px;
   align-items: center;
   padding: 10px;
-  border-radius: 15px;
+  border-radius: 12px;
   background: rgba(255,255,255,.42);
   border: 1px solid rgba(111, 126, 65, .12);
 }
@@ -1084,7 +1315,7 @@ small {
 
 .orderCard {
   padding: 12px;
-  border-radius: 17px;
+  border-radius: 14px;
   background: #fff7d2;
   border: 1px solid rgba(118, 103, 55, .18);
 }
@@ -1163,6 +1394,10 @@ small {
     grid-column: 1 / -1;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .inspectorGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 760px) {
@@ -1184,8 +1419,13 @@ small {
     justify-content: stretch;
   }
 
+  .stat {
+    flex: 0 0 auto;
+  }
+
   .levelBox {
     flex: 1;
+    min-width: min(210px, 100%);
   }
 
   .layout,
@@ -1205,8 +1445,12 @@ small {
     justify-content: center;
     display: grid;
     gap: 3px;
-    padding: 9px 5px;
+    padding: 9px 4px;
     font-size: .78rem;
+  }
+
+  .toolButton span {
+    font-size: 1.15rem;
   }
 
   .seedPicker {
@@ -1219,7 +1463,21 @@ small {
   }
 
   .tile {
-    border-radius: 13px;
+    border-radius: 12px;
+    border-width: 2px;
+  }
+
+  .waterDrop {
+    right: 4px;
+    top: 3px;
+    font-size: .86rem;
+  }
+
+  .growthBar {
+    left: 6px;
+    right: 6px;
+    bottom: 5px;
+    height: 6px;
   }
 
   .inventoryGrid {
@@ -1238,16 +1496,43 @@ small {
 }
 
 @media (max-width: 430px) {
+  h1 {
+    font-size: 2.35rem;
+  }
+
+  .topbar,
+  .farmWrap,
+  .panel {
+    border-radius: 16px;
+  }
+
+  .stats {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
   .farmGrid {
-    grid-template-columns: repeat(6, minmax(38px, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+    padding: 8px;
   }
 
   .cropArt {
-    font-size: 1.35rem;
+    font-size: 1.2rem;
   }
 
   .growing .cropArt {
-    font-size: 1.55rem;
+    font-size: 1.38rem;
+  }
+
+  .toolGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .seedPicker,
+  .inventoryGrid,
+  .inspectorGrid {
+    grid-template-columns: 1fr;
   }
 
   .shopRow,

@@ -29,7 +29,7 @@ const order = makeOrder(5, 0.91);
 assert.ok(order.difficulty, "orders expose difficulty");
 assert.ok(order.multiplier > 1, "orders expose reward scaling");
 assert.ok(
-  order.items.some((item) => item.itemId === "bread"),
+  order.items.some((item) => !["wheat", "corn", "carrot", "tomato", "strawberry"].includes(item.itemId)),
   "high-level orders can request finished goods"
 );
 assert.ok(

@@ -104,11 +104,82 @@ export const CROPS = {
 };
 
 export const PRODUCTS = {
+  basicFeed: {
+    name: "Basic Feed",
+    icon: "🥣",
+    sellValue: 10,
+    category: "feed",
+    unlockLevel: 2,
+  },
+  grainFeed: {
+    name: "Grain Feed",
+    icon: "🌽",
+    sellValue: 22,
+    category: "feed",
+    unlockLevel: 2,
+  },
+  heartyFeed: {
+    name: "Hearty Feed",
+    icon: "🥗",
+    sellValue: 32,
+    category: "feed",
+    unlockLevel: 3,
+  },
+  egg: {
+    name: "Egg",
+    icon: "🥚",
+    sellValue: 18,
+    category: "animal",
+    unlockLevel: 2,
+  },
+  milk: {
+    name: "Milk",
+    icon: "🥛",
+    sellValue: 34,
+    category: "animal",
+    unlockLevel: 4,
+  },
+  cheese: {
+    name: "Cheese",
+    icon: "🧀",
+    sellValue: 55,
+    category: "animal",
+    unlockLevel: 5,
+  },
   bread: {
     name: "Bread",
     icon: "🍞",
     sellValue: 32,
+    category: "bakery",
     unlockLevel: 2,
+  },
+  muffin: {
+    name: "Muffin",
+    icon: "🧁",
+    sellValue: 48,
+    category: "bakery",
+    unlockLevel: 2,
+  },
+  pancakes: {
+    name: "Pancakes",
+    icon: "🥞",
+    sellValue: 72,
+    category: "bakery",
+    unlockLevel: 4,
+  },
+  strawberryTart: {
+    name: "Strawberry Tart",
+    icon: "🥧",
+    sellValue: 115,
+    category: "bakery",
+    unlockLevel: 5,
+  },
+  farmPizza: {
+    name: "Farm Pizza",
+    icon: "🍕",
+    sellValue: 145,
+    category: "bakery",
+    unlockLevel: 5,
   },
 };
 

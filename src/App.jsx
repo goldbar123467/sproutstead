@@ -1,68 +1,22 @@
 import React, { useEffect, useMemo, useState } from "react";
-
-const SAVE_KEY = "sproutstead-save-v1";
-const GRID_SIZE = 36;
-
-const CROPS = {
-  wheat: {
-    name: "Wheat",
-    icon: "🌾",
-    seedCost: 4,
-    sellValue: 8,
-    growthMs: 22000,
-    xp: 6,
-    unlockLevel: 1,
-    color: "#f7cf58",
-  },
-  corn: {
-    name: "Corn",
-    icon: "🌽",
-    seedCost: 9,
-    sellValue: 18,
-    growthMs: 45000,
-    xp: 10,
-    unlockLevel: 2,
-    color: "#ffd84a",
-  },
-  carrot: {
-    name: "Carrot",
-    icon: "🥕",
-    seedCost: 12,
-    sellValue: 25,
-    growthMs: 65000,
-    xp: 14,
-    unlockLevel: 3,
-    color: "#f28b35",
-  },
-  tomato: {
-    name: "Tomato",
-    icon: "🍅",
-    seedCost: 18,
-    sellValue: 38,
-    growthMs: 85000,
-    xp: 18,
-    unlockLevel: 4,
-    color: "#e94d45",
-  },
-  strawberry: {
-    name: "Strawberry",
-    icon: "🍓",
-    seedCost: 25,
-    sellValue: 55,
-    growthMs: 110000,
-    xp: 25,
-    unlockLevel: 5,
-    color: "#dd3e64",
-  },
-};
-
-const PRODUCTS = {
-  bread: {
-    name: "Bread",
-    icon: "🍞",
-    sellValue: 32,
-  },
-};
+import {
+  BALANCE,
+  CROPS,
+  FARM_GRID_SIZE,
+  PRODUCTS,
+  SAVE_KEY,
+  applyGoalProgress,
+  getGoalReward,
+  getPlotCapacity,
+  getSeedCost,
+  getUnlocksBetween,
+  getWateringGrowthMultiplier,
+  levelFromXp,
+  makeOrder,
+  migrateProgressionState,
+  replaceGoal,
+  xpToReachLevel,
+} from "./economy.js";
 
 const ACTIONS = [
   { id: "plant", label: "Plant", icon: "🌱" },
@@ -71,70 +25,8 @@ const ACTIONS = [
   { id: "clear", label: "Clear", icon: "🧹" },
 ];
 
-function emptyFarm() {
-  return Array.from({ length: GRID_SIZE }, () => ({
-    crop: null,
-    plantedAt: null,
-    growthMs: null,
-    watered: false,
-  }));
-}
-
-function xpToReachLevel(level) {
-  return Math.round(90 * Math.pow(level - 1, 1.22));
-}
-
-function levelFromXp(xp) {
-  let level = 1;
-  while (xp >= xpToReachLevel(level + 1)) level += 1;
-  return level;
-}
-
-function unlockedCropIds(level) {
-  return Object.keys(CROPS).filter((id) => CROPS[id].unlockLevel <= level);
-}
-
-function makeOrder(level) {
-  const available = unlockedCropIds(level);
-  const itemCount = Math.min(available.length, Math.random() > 0.55 ? 2 : 1);
-  const shuffled = [...available].sort(() => Math.random() - 0.5);
-  const items = shuffled.slice(0, itemCount).map((cropId) => {
-    const base = cropId === "wheat" ? 2 : 1;
-    const qty = base + Math.floor(Math.random() * Math.min(3, level + 1));
-    return { cropId, qty };
-  });
-
-  const value = items.reduce(
-    (sum, item) => sum + CROPS[item.cropId].sellValue * item.qty,
-    0
-  );
-
-  return {
-    id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    title: ["Market Cart", "Cafe Basket", "Neighbor Note", "Picnic Crate"][
-      Math.floor(Math.random() * 4)
-    ],
-    items,
-    coins: Math.round(value * 1.35 + 10),
-    xp: Math.round(value * 0.45 + 8),
-  };
-}
-
-function initialOrders(level = 1) {
-  return Array.from({ length: 3 }, () => makeOrder(level));
-}
-
 function initialState() {
-  return {
-    coins: 100,
-    xp: 0,
-    level: 1,
-    farm: emptyFarm(),
-    inventory: {},
-    seeds: { wheat: 5 },
-    orders: initialOrders(1),
-    bakery: { status: "idle", startedAt: null },
-  };
+  return migrateProgressionState();
 }
 
 function loadGame() {
@@ -142,24 +34,7 @@ function loadGame() {
     const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (!saved) return initialState();
 
-    const xp = Number(saved.xp || 0);
-    return {
-      ...initialState(),
-      ...saved,
-      xp,
-      level: levelFromXp(xp),
-      farm:
-        Array.isArray(saved.farm) && saved.farm.length === GRID_SIZE
-          ? saved.farm
-          : emptyFarm(),
-      inventory: saved.inventory || {},
-      seeds: saved.seeds || { wheat: 5 },
-      orders:
-        Array.isArray(saved.orders) && saved.orders.length === 3
-          ? saved.orders
-          : initialOrders(levelFromXp(xp)),
-      bakery: saved.bakery || { status: "idle", startedAt: null },
-    };
+    return migrateProgressionState(saved);
   } catch {
     return initialState();
   }
@@ -185,6 +60,8 @@ export default function App() {
   const xpIntoLevel = game.xp - levelStart;
   const xpNeeded = levelNext - levelStart;
   const xpPercent = Math.min(100, (xpIntoLevel / xpNeeded) * 100);
+  const upgrades = game.progression?.upgrades || {};
+  const plotCapacity = getPlotCapacity(upgrades);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -193,8 +70,13 @@ export default function App() {
 
   useEffect(() => {
     if (game.level !== level) {
+      const unlocks = getUnlocksBetween(game.level, level);
       setGame((prev) => ({ ...prev, level }));
-      notify(`Level ${level} reached! New seeds may be available.`);
+      notify(
+        unlocks.length
+          ? `Level ${level} reached! Unlocked: ${unlocks.join(", ")}.`
+          : `Level ${level} reached!`
+      );
     }
   }, [game.level, level]);
 
@@ -224,6 +106,31 @@ export default function App() {
     ]);
   }
 
+  function progressGoals(prev, event, amount = 1) {
+    return {
+      ...prev,
+      progression: {
+        ...prev.progression,
+        goals: applyGoalProgress(prev.progression.goals, event, amount),
+      },
+    };
+  }
+
+  function getItemData(itemId) {
+    return CROPS[itemId] || PRODUCTS[itemId];
+  }
+
+  function notifyLevelProgress(previousLevel, nextXp) {
+    const nextLevel = levelFromXp(nextXp);
+    if (nextLevel <= previousLevel) return;
+    const unlocks = getUnlocksBetween(previousLevel, nextLevel);
+    notify(
+      unlocks.length
+        ? `Level ${nextLevel} reached! Unlocked: ${unlocks.join(", ")}.`
+        : `Level ${nextLevel} reached!`
+    );
+  }
+
   function getTileStatus(tile) {
     if (!tile.crop) return { stage: "empty", progress: 0, remaining: 0 };
     const elapsed = now - tile.plantedAt;
@@ -236,6 +143,7 @@ export default function App() {
 
   function handleTileClick(index) {
     const tile = game.farm[index];
+    if (index >= plotCapacity) return notify("Purchase field rows to unlock this plot.");
 
     if (mode === "plant") {
       if (tile.crop) return notify("That plot is already planted.");
@@ -276,9 +184,14 @@ export default function App() {
         const current = farm[index];
         const elapsed = Date.now() - current.plantedAt;
         const remaining = Math.max(4000, current.growthMs - elapsed);
-        const reducedGrowth = elapsed + Math.max(3500, Math.round(remaining * 0.55));
+        const reducedGrowth =
+          elapsed +
+          Math.max(
+            3500,
+            Math.round(remaining * getWateringGrowthMultiplier(prev.progression.upgrades))
+          );
         farm[index] = { ...current, growthMs: reducedGrowth, watered: true };
-        return { ...prev, farm };
+        return progressGoals({ ...prev, farm }, "water");
       });
       notify("Watered crop. Growth sped up!");
       return;
@@ -295,15 +208,19 @@ export default function App() {
       setGame((prev) => {
         const farm = [...prev.farm];
         farm[index] = { crop: null, plantedAt: null, growthMs: null, watered: false };
-        return {
-          ...prev,
-          farm,
-          xp: prev.xp + crop.xp,
-          level: levelFromXp(prev.xp + crop.xp),
-          inventory: { ...prev.inventory, [tile.crop]: (prev.inventory[tile.crop] || 0) + 1 },
-        };
+        return progressGoals(
+          {
+            ...prev,
+            farm,
+            xp: prev.xp + crop.xp,
+            level: levelFromXp(prev.xp + crop.xp),
+            inventory: { ...prev.inventory, [tile.crop]: (prev.inventory[tile.crop] || 0) + 1 },
+          },
+          "harvest"
+        );
       });
       notify(`Harvested 1 ${crop.name}. +${crop.xp} XP`);
+      notifyLevelProgress(level, game.xp + crop.xp);
       return;
     }
 
@@ -321,22 +238,28 @@ export default function App() {
 
   function buySeed(cropId, amount = 1) {
     const crop = CROPS[cropId];
-    const cost = crop.seedCost * amount;
+    const cost = getSeedCost(cropId, upgrades) * amount;
     if (crop.unlockLevel > level) return notify(`${crop.name} unlocks at level ${crop.unlockLevel}.`);
     if (game.coins < cost) return notify("Not enough coins.");
 
-    setGame((prev) => ({
-      ...prev,
-      coins: prev.coins - cost,
-      seeds: { ...prev.seeds, [cropId]: (prev.seeds[cropId] || 0) + amount },
-    }));
+    setGame((prev) =>
+      progressGoals(
+        {
+          ...prev,
+          coins: prev.coins - cost,
+          seeds: { ...prev.seeds, [cropId]: (prev.seeds[cropId] || 0) + amount },
+        },
+        "buySeeds",
+        amount
+      )
+    );
     notify(`Bought ${amount} ${crop.name} seed${amount > 1 ? "s" : ""}.`);
   }
 
   function sellItem(itemId, amount = 1) {
     const count = game.inventory[itemId] || 0;
     if (count < amount) return notify("Not enough inventory.");
-    const item = CROPS[itemId] || PRODUCTS[itemId];
+    const item = getItemData(itemId);
     setGame((prev) => ({
       ...prev,
       coins: prev.coins + item.sellValue * amount,
@@ -346,7 +269,7 @@ export default function App() {
   }
 
   function canCompleteOrder(order) {
-    return order.items.every((item) => (game.inventory[item.cropId] || 0) >= item.qty);
+    return order.items.every((item) => (game.inventory[item.itemId || item.cropId] || 0) >= item.qty);
   }
 
   function completeOrder(orderId) {
@@ -357,19 +280,26 @@ export default function App() {
     setGame((prev) => {
       const inventory = { ...prev.inventory };
       order.items.forEach((item) => {
-        inventory[item.cropId] = (inventory[item.cropId] || 0) - item.qty;
+        const itemId = item.itemId || item.cropId;
+        inventory[itemId] = (inventory[itemId] || 0) - item.qty;
       });
       const nextXp = prev.xp + order.xp;
-      return {
-        ...prev,
-        inventory,
-        coins: prev.coins + order.coins,
-        xp: nextXp,
-        level: levelFromXp(nextXp),
-        orders: prev.orders.map((o) => (o.id === orderId ? makeOrder(levelFromXp(nextXp)) : o)),
-      };
+      return progressGoals(
+        {
+          ...prev,
+          inventory,
+          coins: prev.coins + order.coins,
+          xp: nextXp,
+          level: levelFromXp(nextXp),
+          orders: prev.orders.map((o) =>
+            o.id === orderId ? makeOrder(levelFromXp(nextXp)) : o
+          ),
+        },
+        "completeOrder"
+      );
     });
     notify(`Order complete! +${order.coins} coins, +${order.xp} XP`);
+    notifyLevelProgress(level, game.xp + order.xp);
   }
 
   function startBakery() {
@@ -386,14 +316,76 @@ export default function App() {
 
   function collectBread() {
     if (!bakeryReady) return notify("Bread is not ready yet.");
-    setGame((prev) => ({
-      ...prev,
-      inventory: { ...prev.inventory, bread: (prev.inventory.bread || 0) + 1 },
-      xp: prev.xp + 8,
-      level: levelFromXp(prev.xp + 8),
-      bakery: { status: "idle", startedAt: null },
-    }));
+    setGame((prev) =>
+      progressGoals(
+        {
+          ...prev,
+          inventory: { ...prev.inventory, bread: (prev.inventory.bread || 0) + 1 },
+          xp: prev.xp + 8,
+          level: levelFromXp(prev.xp + 8),
+          bakery: { status: "idle", startedAt: null },
+        },
+        "bakeBread"
+      )
+    );
     notify("Collected 1 Bread. +8 XP");
+    notifyLevelProgress(level, game.xp + 8);
+  }
+
+  function claimGoal(goalId) {
+    const goal = game.progression.goals.find((entry) => entry.id === goalId);
+    if (!goal || goal.rewarded || goal.progress < goal.target) return;
+    const reward = getGoalReward(goal);
+    setGame((prev) => {
+      const nextXp = prev.xp + reward.xp;
+      return {
+        ...prev,
+        coins: prev.coins + reward.coins,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        progression: {
+          ...prev.progression,
+          goals: replaceGoal(prev.progression.goals, goalId, levelFromXp(nextXp)),
+        },
+      };
+    });
+    notify(`Goal complete! +${reward.coins} coins, +${reward.xp} XP`);
+    notifyLevelProgress(level, game.xp + reward.xp);
+  }
+
+  function buyUpgrade(upgradeId) {
+    const upgrade = BALANCE.upgrades[upgradeId];
+    const currentLevel = upgrades[upgradeId]?.level || 0;
+    const cost = upgrade.costs[currentLevel];
+    if (upgrade.unlockLevel > level) return notify(`${upgrade.name} unlocks at level ${upgrade.unlockLevel}.`);
+    if (currentLevel >= upgrade.maxLevel) return notify(`${upgrade.name} is fully upgraded.`);
+    if (game.coins < cost) return notify("Not enough coins.");
+
+    setGame((prev) => {
+      const nextLevel = currentLevel + 1;
+      const nextSeeds = { ...prev.seeds };
+      if (upgradeId === "marketStand") {
+        Object.keys(CROPS).forEach((cropId) => {
+          if (CROPS[cropId].unlockLevel <= level) {
+            nextSeeds[cropId] =
+              (nextSeeds[cropId] || 0) + BALANCE.upgrades.marketStand.starterBundleSize;
+          }
+        });
+      }
+      return {
+        ...prev,
+        coins: prev.coins - cost,
+        seeds: nextSeeds,
+        progression: {
+          ...prev.progression,
+          upgrades: {
+            ...prev.progression.upgrades,
+            [upgradeId]: { level: nextLevel },
+          },
+        },
+      };
+    });
+    notify(`Purchased ${upgrade.name} level ${currentLevel + 1}.`);
   }
 
   function resetFarm() {
@@ -417,6 +409,7 @@ export default function App() {
 
         <div className="stats">
           <div className="stat coin">🪙 {game.coins}</div>
+          <div className="stat">🌱 {plotCapacity}/{FARM_GRID_SIZE} plots</div>
           <div className="levelBox">
             <strong>Level {level}</strong>
             <div className="xpTrack">
@@ -488,16 +481,20 @@ export default function App() {
               return (
                 <button
                   key={index}
-                  className={`tile ${status.stage} ${tile.watered ? "watered" : ""}`}
+                  className={`tile ${status.stage} ${tile.watered ? "watered" : ""} ${
+                    index >= plotCapacity ? "lockedPlot" : ""
+                  }`}
                   onClick={() => handleTileClick(index)}
                   title={
-                    crop
-                      ? `${crop.name}: ${
-                          status.stage === "ready"
-                            ? "Ready"
-                            : `${Math.round(status.progress * 100)}% grown`
-                        }`
-                      : "Empty soil"
+                    index >= plotCapacity
+                      ? "Locked field row"
+                      : crop
+                        ? `${crop.name}: ${
+                            status.stage === "ready"
+                              ? "Ready"
+                              : `${Math.round(status.progress * 100)}% grown`
+                          }`
+                        : "Empty soil"
                   }
                 >
                   <span className="soilGrain" />
@@ -512,6 +509,7 @@ export default function App() {
                       </span>
                     </>
                   )}
+                  {index >= plotCapacity && <span className="plotLock">🔒</span>}
                 </button>
               );
             })}
@@ -519,6 +517,29 @@ export default function App() {
         </section>
 
         <aside className="sidePanel">
+          <section className="panel">
+            <h2>Session Goals</h2>
+            <div className="goalList">
+              {game.progression.goals.map((goal) => {
+                const ready = goal.progress >= goal.target;
+                return (
+                  <article key={goal.id} className={`goalRow ${ready ? "readyGoal" : ""}`}>
+                    <div>
+                      <strong>{goal.label}</strong>
+                      <small>
+                        {goal.progress} / {goal.target} · +{goal.rewards.coins} coins · +
+                        {goal.rewards.xp} XP
+                      </small>
+                    </div>
+                    <button disabled={!ready} onClick={() => claimGoal(goal.id)}>
+                      {ready ? "Claim" : "Working"}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
           <section className="panel">
             <h2>Inventory</h2>
             <div className="inventoryGrid">
@@ -544,11 +565,38 @@ export default function App() {
                         {crop.icon} {crop.name}
                       </strong>
                       <small>
-                        Seed {crop.seedCost} coins · Sells {crop.sellValue}
+                        Seed {getSeedCost(id, upgrades)} coins · Sells {crop.sellValue}
+                        {locked ? ` · Unlocks level ${crop.unlockLevel}` : ""}
                       </small>
                     </div>
                     <button disabled={locked} onClick={() => buySeed(id, 3)}>
                       {locked ? `Lvl ${crop.unlockLevel}` : "Buy 3"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="panel">
+            <h2>Farm Upgrades</h2>
+            <div className="list">
+              {Object.entries(BALANCE.upgrades).map(([id, upgrade]) => {
+                const currentLevel = upgrades[id]?.level || 0;
+                const locked = upgrade.unlockLevel > level;
+                const complete = currentLevel >= upgrade.maxLevel;
+                const cost = upgrade.costs[currentLevel];
+                return (
+                  <div key={id} className={`shopRow ${locked ? "locked" : ""}`}>
+                    <div>
+                      <strong>{upgrade.name}</strong>
+                      <small>
+                        Level {currentLevel}/{upgrade.maxLevel} · {upgrade.description}
+                        {locked ? ` Unlocks level ${upgrade.unlockLevel}.` : ""}
+                      </small>
+                    </div>
+                    <button disabled={locked || complete} onClick={() => buyUpgrade(id)}>
+                      {complete ? "Max" : locked ? `Lvl ${upgrade.unlockLevel}` : `${cost} 🪙`}
                     </button>
                   </div>
                 );
@@ -618,12 +666,19 @@ export default function App() {
                       +{order.coins} 🪙 · +{order.xp} XP
                     </span>
                   </div>
+                  <small className="orderMeta">
+                    {order.difficulty} · {Math.round((order.multiplier || 1) * 100)}% reward
+                  </small>
                   <div className="orderItems">
-                    {order.items.map((item) => (
-                      <span key={item.cropId}>
-                        {CROPS[item.cropId].icon} {item.qty} {CROPS[item.cropId].name}
-                      </span>
-                    ))}
+                    {order.items.map((item) => {
+                      const itemId = item.itemId || item.cropId;
+                      const itemData = getItemData(itemId);
+                      return (
+                        <span key={itemId}>
+                          {itemData.icon} {item.qty} {itemData.name}
+                        </span>
+                      );
+                    })}
                   </div>
                   <button
                     className="wide"
@@ -791,6 +846,7 @@ small {
 .toolGrid,
 .seedPicker,
 .list,
+.goalList,
 .orderList {
   display: grid;
   gap: 10px;
@@ -926,6 +982,23 @@ small {
   box-shadow: inset 0 6px rgba(190,230,255,.22), inset 0 -8px rgba(59,35,17,.18), 0 5px 0 rgba(65,82,43,.18);
 }
 
+.tile.lockedPlot {
+  background:
+    repeating-linear-gradient(45deg, rgba(60, 51, 33, .18) 0 8px, rgba(255,255,255,.08) 8px 16px),
+    linear-gradient(145deg, #8c8060, #62563e);
+  filter: grayscale(.35);
+}
+
+.plotLock {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 3;
+  font-size: 1.35rem;
+  background: rgba(37, 36, 25, .24);
+}
+
 .soilGrain,
 .soilGrain::before,
 .soilGrain::after {
@@ -1055,6 +1128,35 @@ small {
   white-space: nowrap;
 }
 
+.goalRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 15px;
+  background: #fff7d2;
+  border: 1px solid rgba(118, 103, 55, .18);
+}
+
+.goalRow div {
+  display: grid;
+  gap: 2px;
+}
+
+.goalRow button {
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: #72c96a;
+  color: #17391f;
+  font-weight: 800;
+  box-shadow: inset 0 -3px rgba(37, 95, 34, .14);
+}
+
+.readyGoal {
+  outline: 3px solid rgba(114, 201, 106, .35);
+}
+
 .bakeryScene {
   display: grid;
   grid-template-columns: 58px 1fr;
@@ -1101,6 +1203,13 @@ small {
   font-size: .78rem;
   font-weight: 800;
   white-space: nowrap;
+}
+
+.orderMeta {
+  display: block;
+  margin: -3px 0 9px;
+  color: #8a6a32;
+  font-weight: 800;
 }
 
 .orderItems {
@@ -1251,12 +1360,14 @@ small {
   }
 
   .shopRow,
+  .goalRow,
   .orderTop {
     grid-template-columns: 1fr;
     display: grid;
   }
 
-  .shopRow button {
+  .shopRow button,
+  .goalRow button {
     width: 100%;
   }
 }

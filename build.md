@@ -1,68 +1,37 @@
-# Sproutstead Build Guide: UI Polish, Responsiveness, And QA Harness
+# Sproutstead Build Guide
 
-## Branch
+This file tracks the feature branches that were built in parallel with GPT-5.5 workers and merged into the main Sproutstead game.
 
-`feature/polish-qa`
+## Branch Guides
 
-## Goal
+- `feature/polish-qa`: tile inspector, responsive polish, accessible plot states, and manual QA notes.
+- `feature/orders-economy`: session goals, level-scaled orders, farm upgrades, unlock messaging, and centralized economy balance.
+- `feature/feed-animals`: feed mill, animals, animal products, and expanded bakery recipes.
+- `feature/map-scene`: CSS-built animated farm map, clickable buildings, paths, decorations, and visible progression markers.
 
-Raise Sproutstead's usability and maintainability so the expanded game feels polished and is easier for future agents to extend.
-
-## Primary Deliverable
-
-Improve the current app structure, visual polish, mobile responsiveness, accessibility, and verification workflow without changing the core gameplay loop. The game must remain playable locally with `npm run dev` and build with `npm run build`.
-
-## Feature Scope
-
-- Refactor the large `App.jsx` into clearer local component/helper sections or additional files if useful.
-- Add a tile inspector/action preview:
-  - crop name
-  - growth percent
-  - time remaining
-  - watered state
-  - expected harvest reward
-- Improve buttons and panels for mobile:
-  - no clipped text
-  - stable tile sizes
-  - usable toolbar
-  - side panels flow cleanly below the map/grid
-- Improve visual polish:
-  - consistent spacing
-  - clearer selected states
-  - richer but restrained cozy palette
-  - better empty/locked/ready states
-- Add a lightweight QA checklist or script in `docs/qa.md` or `build.md` notes.
-- Optional: add Playwright only if it is already available or can be added cleanly; otherwise keep manual QA docs.
-
-## Constraints
-
-- Do not add external images or APIs.
-- Avoid broad rewrites that make integration difficult.
-- Preserve all existing gameplay and localStorage behavior.
-- Keep code readable for future agents.
-
-## Verification
+## Local Development
 
 Run:
 
 ```bash
 npm install
 npm run build
-npm run dev -- --port 5184
+npm run dev -- --port 5173
 ```
 
-Manually verify:
+## Manual Verification
 
-- Desktop and mobile layouts are usable.
-- Tile inspector accurately reflects crop state.
-- Existing plant/water/harvest/clear/shop/orders/bakery flows still work.
-- Reset still clears saved progress.
+- Plant, water, harvest, clear, sell, and buy seeds.
+- Complete orders and claim session goals.
+- Buy upgrades and confirm locked plots unlock correctly.
+- Use production loops: bakery, feed mill, and animals when present.
+- Verify the animated map renders and remains responsive.
+- Refresh and confirm progress persists through `localStorage`.
+- Reset the farm and confirm new progression state is cleared.
 
-## Final Agent Report
+## Integration Notes
 
-Include:
-
-- Files changed.
-- UI and code-structure improvements.
-- QA notes or checklist added.
-- Build/test results.
+- Preserve the save key `sproutstead-save-v1`.
+- Keep new state migrations compatible with older saves.
+- Use JSX/CSS only for visual assets; no external images or APIs.
+- Keep the app playable from a standard Vite React setup.

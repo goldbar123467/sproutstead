@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BALANCE,
   CROPS,
@@ -243,6 +243,123 @@ function formatIngredients(inputs) {
     .join(" + ");
 }
 
+function FarmMap({
+  level,
+  readyCropCount,
+  bakeryStatus,
+  bakeryReady,
+  feedMillActive,
+  feedReady,
+  animalReadyCount,
+  completableOrderCount,
+  onFocus,
+}) {
+  const feedMillLocked = level < 2;
+  const coopLocked = level < 2;
+  const bakeryActive = bakeryStatus === "baking";
+
+  return (
+    <section className="farmMap" aria-label="Animated farm map">
+      <div className="mapSky" />
+      <div className="mapBackFence">
+        {Array.from({ length: 12 }, (_, index) => (
+          <span key={index} />
+        ))}
+      </div>
+
+      <button
+        className={`mapObject cropField ${readyCropCount > 0 ? "hasReady" : ""}`}
+        type="button"
+        onClick={() => onFocus("field")}
+        aria-label="Go to crop field"
+      >
+        <span className="fieldRows">
+          {Array.from({ length: 12 }, (_, index) => (
+            <i key={index} />
+          ))}
+        </span>
+        <span className="mapBadge">{readyCropCount > 0 ? `${readyCropCount} ready` : "Field"}</span>
+      </button>
+
+      <button
+        className={`mapObject bakeryHouse ${bakeryActive ? "isBaking" : ""} ${
+          bakeryReady ? "hasReady" : ""
+        }`}
+        type="button"
+        onClick={() => onFocus("bakery")}
+        aria-label="Go to bakery"
+      >
+        <span className="bakerySmoke smokeOne" />
+        <span className="bakerySmoke smokeTwo" />
+        <span className="buildingRoof" />
+        <span className="buildingBody">
+          <i className="door" />
+          <i className="window" />
+        </span>
+        <span className="mapBadge">{bakeryReady ? "Recipe ready" : "Bakery"}</span>
+      </button>
+
+      <button
+        className={`mapObject marketStand ${completableOrderCount > 0 ? "hasReady" : ""}`}
+        type="button"
+        onClick={() => onFocus("orders")}
+        aria-label="Go to order board"
+      >
+        <span className="awning" />
+        <span className="counter" />
+        <span className="orderMarker">{completableOrderCount || "!"}</span>
+        <span className="mapBadge">Market</span>
+      </button>
+
+      <button
+        className={`mapObject foundation feedMill ${feedMillLocked ? "lockedSite" : ""} ${
+          feedMillActive ? "isBaking" : ""
+        } ${feedReady ? "hasReady" : ""}`}
+        type="button"
+        onClick={() => onFocus("feed")}
+        aria-label="Go to feed mill"
+      >
+        <span className="foundationPad" />
+        {feedMillLocked && <span className="lockSign">Lvl 2</span>}
+        <span className="mapBadge">{feedReady ? "Feed ready" : "Feed Mill"}</span>
+      </button>
+
+      <button
+        className={`mapObject foundation coopSite ${coopLocked ? "lockedSite" : ""} ${
+          animalReadyCount > 0 ? "hasReady" : ""
+        }`}
+        type="button"
+        onClick={() => onFocus("animals")}
+        aria-label="Go to animals"
+      >
+        <span className="foundationPad coopPad" />
+        {coopLocked && <span className="lockSign">Lvl 2</span>}
+        <span className="mapBadge">{animalReadyCount > 0 ? `${animalReadyCount} ready` : "Animals"}</span>
+      </button>
+
+      <span className="mapPath pathMain" />
+      <span className="mapPath pathLeft" />
+      <span className="mapPath pathRight" />
+      <span className="pond" />
+      <span className="signpost">Sproutstead</span>
+
+      {["one", "two", "three", "four", "five"].map((tree) => (
+        <span key={tree} className={`mapTree tree-${tree}`}>
+          <i />
+        </span>
+      ))}
+
+      {Array.from({ length: 14 }, (_, index) => (
+        <span key={index} className={`flower flower-${index + 1}`} />
+      ))}
+
+      {Array.from({ length: 8 }, (_, index) => (
+        <span key={index} className={`fencePost fence-${index + 1}`} />
+      ))}
+    </section>
+  );
+}
+
 export default function App() {
   const [game, setGame] = useState(loadGame);
   const [mode, setMode] = useState("plant");
@@ -250,6 +367,12 @@ export default function App() {
   const [selectedTileIndex, setSelectedTileIndex] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [toasts, setToasts] = useState([]);
+  const fieldRef = useRef(null);
+  const shopRef = useRef(null);
+  const feedRef = useRef(null);
+  const animalsRef = useRef(null);
+  const bakeryRef = useRef(null);
+  const ordersRef = useRef(null);
 
   const level = levelFromXp(game.xp);
   const levelStart = xpToReachLevel(level);
@@ -306,6 +429,18 @@ export default function App() {
     );
   }, [activeBakeryRecipe, game.bakery, now]);
 
+  const readyCropCount = useMemo(() => {
+    return game.farm.filter((tile) => tile.crop && getTileStatus(tile).stage === "ready").length;
+  }, [game.farm, now]);
+
+  const completableOrderCount = useMemo(() => {
+    return game.orders.filter((order) => canCompleteOrder(order)).length;
+  }, [game.orders, game.inventory]);
+
+  const animalReadyCount = useMemo(() => {
+    return Object.keys(ANIMALS).filter((animalId) => animalIsReady(animalId)).length;
+  }, [game.animals, now]);
+
   function notify(message) {
     setToasts((prev) => [
       ...prev.slice(-3),
@@ -336,6 +471,18 @@ export default function App() {
         ? `Level ${nextLevel} reached! Unlocked: ${unlocks.join(", ")}.`
         : `Level ${nextLevel} reached!`
     );
+  }
+
+  function focusPanel(target) {
+    const refs = {
+      field: fieldRef,
+      shop: shopRef,
+      feed: feedRef,
+      animals: animalsRef,
+      bakery: bakeryRef,
+      orders: ordersRef,
+    };
+    refs[target]?.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function getTileStatus(tile) {
@@ -819,7 +966,7 @@ export default function App() {
           </div>
         </aside>
 
-        <section className="farmWrap">
+        <section className="farmWrap" ref={fieldRef}>
           <div className="farmHeader">
             <div>
               <h2>Home Field</h2>
@@ -832,6 +979,18 @@ export default function App() {
               Reset Farm
             </button>
           </div>
+
+          <FarmMap
+            level={level}
+            readyCropCount={readyCropCount}
+            bakeryStatus={game.bakery.status}
+            bakeryReady={bakeryReady}
+            feedMillActive={game.feedMill.status === "crafting"}
+            feedReady={feedReady}
+            animalReadyCount={animalReadyCount}
+            completableOrderCount={completableOrderCount}
+            onFocus={focusPanel}
+          />
 
           <div className="farmGrid" aria-label="Farm grid">
             {game.farm.map((tile, index) => {
@@ -899,7 +1058,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="panel">
+          <section className="panel" ref={shopRef}>
             <h2>Shop</h2>
             <div className="list">
               {Object.entries(CROPS).map(([id, crop]) => {
@@ -972,7 +1131,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="panel production">
+          <section className="panel production" ref={feedRef}>
             <h2>Feed Mill</h2>
             {game.feedMill.status === "crafting" && activeFeedRecipe && (
               <div className="activeJob">
@@ -1017,7 +1176,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="panel animals">
+          <section className="panel animals" ref={animalsRef}>
             <h2>Animals</h2>
             <div className="recipeList">
               {Object.entries(ANIMALS).map(([id, animal]) => {
@@ -1063,7 +1222,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="panel bakery">
+          <section className="panel bakery" ref={bakeryRef}>
             <h2>Bakery</h2>
             {game.bakery.status === "baking" && activeBakeryRecipe && (
               <div className="bakeryScene">
@@ -1120,7 +1279,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="panel orders">
+          <section className="panel orders" ref={ordersRef}>
             <h2>Order Board</h2>
             <div className="orderList">
               {game.orders.map((order) => (
@@ -1409,6 +1568,559 @@ small {
   background: #ffd6bf;
   color: #7b311f;
 }
+
+.farmMap {
+  position: relative;
+  min-height: clamp(340px, 42vw, 520px);
+  margin-bottom: 16px;
+  overflow: hidden;
+  border-radius: 26px;
+  border: 3px solid rgba(80, 113, 48, .24);
+  background:
+    radial-gradient(circle at 22% 16%, rgba(255, 248, 180, .86) 0 7%, transparent 12%),
+    radial-gradient(ellipse at 77% 20%, rgba(255,255,255,.45) 0 12%, transparent 28%),
+    linear-gradient(#bde7e0 0 28%, #9bd47d 28% 100%);
+  box-shadow: inset 0 0 0 6px rgba(255, 255, 255, .28), 0 12px 0 rgba(66, 93, 40, .1);
+  isolation: isolate;
+}
+
+.farmMap::before {
+  content: "";
+  position: absolute;
+  inset: 24% -7% -14%;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse at 16% 44%, rgba(92, 144, 69, .36) 0 18%, transparent 30%),
+    radial-gradient(ellipse at 76% 68%, rgba(76, 126, 70, .3) 0 18%, transparent 32%),
+    linear-gradient(155deg, #8bc56a 0 58%, #78b45f 58% 100%);
+  transform: rotate(-2deg);
+}
+
+.farmMap::after {
+  content: "";
+  position: absolute;
+  inset: 34% 4% 5%;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, rgba(255,255,255,.3) 0 1px, transparent 1.5px),
+    radial-gradient(circle, rgba(57, 104, 55, .18) 0 1px, transparent 1.5px);
+  background-position: 0 0, 12px 10px;
+  background-size: 28px 28px;
+  opacity: .55;
+}
+
+.mapSky {
+  position: absolute;
+  left: 8%;
+  top: 8%;
+  width: 76%;
+  height: 18%;
+  border-radius: 999px;
+  background:
+    radial-gradient(ellipse at 15% 52%, rgba(255,255,255,.8) 0 12%, transparent 13%),
+    radial-gradient(ellipse at 32% 45%, rgba(255,255,255,.65) 0 9%, transparent 10%),
+    radial-gradient(ellipse at 85% 34%, rgba(255,255,255,.5) 0 8%, transparent 9%);
+  opacity: .7;
+  animation: cloudDrift 18s infinite alternate ease-in-out;
+}
+
+.mapBackFence {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 31%;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 3%;
+  opacity: .76;
+}
+
+.mapBackFence::before,
+.mapBackFence::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 7px;
+  border-radius: 999px;
+  background: #d5a867;
+  box-shadow: inset 0 -2px rgba(105, 68, 28, .18);
+}
+
+.mapBackFence::before {
+  top: 10px;
+}
+
+.mapBackFence::after {
+  top: 31px;
+}
+
+.mapBackFence span,
+.fencePost {
+  display: block;
+  width: 9px;
+  height: 52px;
+  border-radius: 7px 7px 3px 3px;
+  background: linear-gradient(#ebc27c, #b97b45);
+  box-shadow: inset -2px 0 rgba(82, 48, 22, .14), 0 3px 0 rgba(69, 80, 40, .12);
+}
+
+.mapObject {
+  position: absolute;
+  z-index: 3;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  outline-offset: 5px;
+  transform-origin: bottom center;
+  transition: transform .18s ease, filter .18s ease;
+}
+
+.mapObject:hover,
+.mapObject:focus-visible {
+  transform: translateY(-4px) scale(1.035);
+  filter: brightness(1.08) saturate(1.08);
+}
+
+.mapBadge {
+  position: absolute;
+  left: 50%;
+  bottom: -18px;
+  z-index: 5;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 250, 218, .96);
+  border: 1px solid rgba(103, 109, 54, .2);
+  color: #40512c;
+  font-size: .7rem;
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 5px 12px rgba(48, 67, 36, .16);
+  transform: translateX(-50%);
+}
+
+.cropField {
+  left: 8%;
+  top: 47%;
+  width: 34%;
+  height: 28%;
+  border-radius: 18px;
+  background:
+    linear-gradient(90deg, transparent 0 18%, rgba(72, 49, 25, .24) 18% 22%, transparent 22% 40%, rgba(72, 49, 25, .24) 40% 44%, transparent 44% 62%, rgba(72, 49, 25, .24) 62% 66%, transparent 66%),
+    linear-gradient(145deg, #9c6138, #6e3f25);
+  border: 3px solid rgba(65, 45, 24, .24);
+  box-shadow: inset 0 7px rgba(255,255,255,.1), inset 0 -8px rgba(48,28,15,.18), 0 9px 0 rgba(53, 89, 42, .18);
+  transform: rotate(-3deg);
+}
+
+.cropField:hover,
+.cropField:focus-visible {
+  transform: rotate(-3deg) translateY(-4px) scale(1.035);
+}
+
+.fieldRows {
+  position: absolute;
+  inset: 12% 8%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6%;
+  transform: skewY(-7deg);
+}
+
+.fieldRows i {
+  display: block;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 50% 18%, #f9dc59 0 10%, transparent 11%),
+    radial-gradient(circle at 50% 48%, #79cc52 0 10%, transparent 11%),
+    radial-gradient(circle at 50% 77%, #f9dc59 0 10%, transparent 11%);
+}
+
+.cropField.hasReady .fieldRows i {
+  animation: cropShimmer 1.2s infinite ease-in-out;
+}
+
+.cropField.hasReady .mapBadge,
+.bakeryHouse.hasReady .mapBadge,
+.marketStand.hasReady .mapBadge {
+  background: #fff0a9;
+  animation: badgeBob 1.1s infinite ease-in-out;
+}
+
+.bakeryHouse {
+  right: 12%;
+  top: 34%;
+  width: 20%;
+  min-width: 118px;
+  height: 27%;
+}
+
+.buildingRoof {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 0;
+  height: 42%;
+  clip-path: polygon(50% 0, 100% 82%, 86% 100%, 14% 100%, 0 82%);
+  background: linear-gradient(135deg, #c95f41, #8e372f);
+  box-shadow: inset 0 -8px rgba(75, 30, 24, .2);
+}
+
+.buildingBody {
+  position: absolute;
+  left: 13%;
+  right: 13%;
+  bottom: 3%;
+  height: 66%;
+  border-radius: 16px 16px 10px 10px;
+  background:
+    linear-gradient(90deg, rgba(122, 78, 43, .12) 1px, transparent 1px),
+    linear-gradient(#ffe0a8, #d99b63);
+  background-size: 16px 100%, auto;
+  border: 3px solid rgba(98, 65, 34, .2);
+  box-shadow: inset 0 -8px rgba(95, 52, 27, .14), 0 10px 0 rgba(50, 79, 39, .14);
+}
+
+.buildingBody .door {
+  position: absolute;
+  left: 18%;
+  bottom: -2px;
+  width: 24%;
+  height: 46%;
+  border-radius: 9px 9px 3px 3px;
+  background: linear-gradient(#8f5133, #51311f);
+}
+
+.buildingBody .window {
+  position: absolute;
+  right: 16%;
+  top: 28%;
+  width: 24%;
+  aspect-ratio: 1;
+  border-radius: 7px;
+  background: #ffe67c;
+  border: 3px solid rgba(87, 55, 31, .32);
+  box-shadow: inset 0 -6px rgba(212, 127, 47, .22);
+}
+
+.bakerySmoke {
+  position: absolute;
+  top: -10%;
+  width: 18px;
+  height: 18px;
+  z-index: -1;
+  border-radius: 50%;
+  background: rgba(255,255,255,.78);
+  opacity: 0;
+  filter: blur(.2px);
+}
+
+.smokeOne {
+  left: 34%;
+}
+
+.smokeTwo {
+  left: 45%;
+  animation-delay: .75s;
+}
+
+.bakeryHouse.isBaking .bakerySmoke {
+  animation: smokePuff 2.4s infinite ease-out;
+}
+
+.marketStand {
+  right: 23%;
+  bottom: 15%;
+  width: 18%;
+  min-width: 104px;
+  height: 18%;
+}
+
+.awning {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 4%;
+  height: 36%;
+  border-radius: 13px 13px 5px 5px;
+  background:
+    repeating-linear-gradient(90deg, #db5844 0 18%, #fff3bd 18% 36%);
+  border: 3px solid rgba(95, 60, 35, .2);
+  box-shadow: 0 5px 0 rgba(80, 53, 32, .12);
+}
+
+.counter {
+  position: absolute;
+  left: 11%;
+  right: 11%;
+  bottom: 9%;
+  height: 53%;
+  border-radius: 10px;
+  background: linear-gradient(#ca8d49, #875433);
+  box-shadow: inset 0 -7px rgba(59,31,18,.18), 0 8px 0 rgba(54, 79, 40, .14);
+}
+
+.orderMarker {
+  position: absolute;
+  right: 1%;
+  top: -8%;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ffed79;
+  border: 3px solid #82583a;
+  color: #53351f;
+  font-weight: 900;
+  box-shadow: 0 5px 0 rgba(49, 65, 35, .16);
+  animation: badgeBob 1.4s infinite ease-in-out;
+}
+
+.foundation {
+  width: 18%;
+  min-width: 104px;
+  height: 16%;
+}
+
+.feedMill {
+  left: 44%;
+  top: 41%;
+}
+
+.coopSite {
+  left: 49%;
+  bottom: 13%;
+}
+
+.foundationPad {
+  position: absolute;
+  inset: 20% 5% 12%;
+  border-radius: 14px;
+  background:
+    linear-gradient(45deg, rgba(255,255,255,.18) 25%, transparent 25% 50%, rgba(255,255,255,.18) 50% 75%, transparent 75%),
+    linear-gradient(#cabd9a, #95856f);
+  background-size: 24px 24px, auto;
+  border: 3px dashed rgba(82, 67, 52, .5);
+  box-shadow: 0 8px 0 rgba(58, 82, 43, .13);
+}
+
+.coopPad {
+  border-radius: 28px 18px 16px 16px;
+  background:
+    linear-gradient(45deg, rgba(255,255,255,.16) 25%, transparent 25% 50%, rgba(255,255,255,.16) 50% 75%, transparent 75%),
+    linear-gradient(#d6bea2, #a1876d);
+  background-size: 22px 22px, auto;
+}
+
+.lockSign {
+  position: absolute;
+  left: 50%;
+  top: -12%;
+  z-index: 2;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #6d5642;
+  color: #fff5cf;
+  font-size: .72rem;
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 5px 0 rgba(50, 53, 35, .18);
+  transform: translateX(-50%) rotate(-3deg);
+}
+
+.lockedSite .lockSign {
+  animation: unlockBob 1.6s infinite ease-in-out;
+}
+
+.mapPath {
+  position: absolute;
+  z-index: 1;
+  height: 14%;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, rgba(104, 73, 38, .18) 0 2px, transparent 3px),
+    linear-gradient(90deg, #d6b575, #e9ce8f);
+  background-size: 18px 18px, auto;
+  box-shadow: inset 0 4px rgba(255,255,255,.16), inset 0 -5px rgba(115, 78, 35, .13);
+}
+
+.pathMain {
+  left: 34%;
+  right: 16%;
+  bottom: 28%;
+  transform: rotate(-12deg);
+}
+
+.pathLeft {
+  left: 21%;
+  width: 28%;
+  top: 63%;
+  transform: rotate(23deg);
+}
+
+.pathRight {
+  right: 21%;
+  width: 25%;
+  top: 55%;
+  transform: rotate(38deg);
+}
+
+.pond {
+  position: absolute;
+  left: 5%;
+  bottom: 9%;
+  z-index: 1;
+  width: 18%;
+  height: 14%;
+  border-radius: 58% 42% 55% 45%;
+  background:
+    radial-gradient(ellipse at 30% 28%, rgba(255,255,255,.7) 0 10%, transparent 12%),
+    linear-gradient(145deg, #80d3cc, #4aafa8);
+  border: 3px solid rgba(56, 122, 91, .24);
+  box-shadow: inset 0 -7px rgba(34, 102, 94, .16), 0 7px 0 rgba(57, 90, 45, .13);
+  animation: pondGlint 3.4s infinite ease-in-out;
+}
+
+.signpost {
+  position: absolute;
+  left: 41%;
+  top: 32%;
+  z-index: 4;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: #b57742;
+  color: #fff4ce;
+  font-size: .7rem;
+  font-weight: 900;
+  box-shadow: 0 5px 0 rgba(64, 51, 29, .16);
+  transform: rotate(-4deg);
+}
+
+.signpost::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 7px;
+  height: 33px;
+  border-radius: 999px;
+  background: #7f5131;
+  transform: translateX(-50%);
+}
+
+.mapTree {
+  position: absolute;
+  z-index: 2;
+  width: clamp(42px, 8vw, 78px);
+  aspect-ratio: .8;
+  transform-origin: bottom center;
+  animation: treeSway 3.8s infinite ease-in-out;
+}
+
+.mapTree::before {
+  content: "";
+  position: absolute;
+  left: 44%;
+  bottom: 0;
+  width: 14%;
+  height: 42%;
+  border-radius: 999px;
+  background: linear-gradient(#8a5434, #5c3927);
+}
+
+.mapTree::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 24%;
+  border-radius: 52% 48% 45% 55%;
+  background:
+    radial-gradient(circle at 32% 32%, rgba(255,255,255,.18) 0 11%, transparent 12%),
+    linear-gradient(145deg, #5fbf58, #2f7d47);
+  box-shadow: inset -8px -10px rgba(23, 80, 40, .18), 0 7px 0 rgba(47, 81, 38, .12);
+}
+
+.mapTree i {
+  position: absolute;
+  right: 2%;
+  top: 31%;
+  z-index: 1;
+  width: 38%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #73cf63;
+}
+
+.tree-one {
+  left: 4%;
+  top: 30%;
+}
+
+.tree-two {
+  left: 24%;
+  top: 30%;
+  animation-delay: -.9s;
+}
+
+.tree-three {
+  right: 4%;
+  top: 27%;
+  animation-delay: -1.6s;
+}
+
+.tree-four {
+  right: 5%;
+  bottom: 7%;
+  animation-delay: -.45s;
+}
+
+.tree-five {
+  left: 28%;
+  bottom: 6%;
+  animation-delay: -2.1s;
+}
+
+.flower {
+  position: absolute;
+  z-index: 2;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #f6d95b;
+  box-shadow: 8px 0 #f28fbc, 4px 6px #fff5b2, 4px 13px #3d8d49;
+}
+
+.flower-1 { left: 15%; top: 39%; }
+.flower-2 { left: 19%; bottom: 25%; }
+.flower-3 { left: 39%; bottom: 15%; }
+.flower-4 { left: 61%; top: 35%; }
+.flower-5 { right: 18%; top: 58%; }
+.flower-6 { right: 12%; bottom: 31%; }
+.flower-7 { left: 7%; bottom: 30%; }
+.flower-8 { left: 48%; top: 63%; }
+.flower-9 { right: 39%; bottom: 9%; }
+.flower-10 { right: 7%; top: 46%; }
+.flower-11 { left: 34%; top: 41%; }
+.flower-12 { left: 55%; bottom: 35%; }
+.flower-13 { right: 30%; top: 28%; }
+.flower-14 { left: 11%; top: 73%; }
+
+.fencePost {
+  position: absolute;
+  z-index: 2;
+  height: 36px;
+  width: 8px;
+}
+
+.fence-1 { left: 4%; bottom: 3%; }
+.fence-2 { left: 9%; bottom: 4%; }
+.fence-3 { left: 14%; bottom: 4%; }
+.fence-4 { left: 19%; bottom: 5%; }
+.fence-5 { right: 4%; bottom: 3%; }
+.fence-6 { right: 9%; bottom: 4%; }
+.fence-7 { right: 14%; bottom: 4%; }
+.fence-8 { right: 19%; bottom: 5%; }
 
 .farmGrid {
   display: grid;
@@ -1905,6 +2617,42 @@ small {
   50% { transform: translateY(-6px) rotate(2deg); }
 }
 
+@keyframes cloudDrift {
+  from { transform: translateX(-2%); }
+  to { transform: translateX(3%); }
+}
+
+@keyframes treeSway {
+  0%, 100% { transform: rotate(-1.5deg); }
+  50% { transform: rotate(2deg); }
+}
+
+@keyframes smokePuff {
+  0% { transform: translate(0, 18px) scale(.6); opacity: 0; }
+  20% { opacity: .8; }
+  100% { transform: translate(12px, -44px) scale(1.8); opacity: 0; }
+}
+
+@keyframes unlockBob {
+  0%, 100% { transform: translateX(-50%) translateY(0) rotate(-3deg); }
+  50% { transform: translateX(-50%) translateY(-6px) rotate(2deg); }
+}
+
+@keyframes badgeBob {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50% { transform: translateX(-50%) translateY(-5px); }
+}
+
+@keyframes cropShimmer {
+  0%, 100% { filter: brightness(1); transform: translateY(0); }
+  50% { filter: brightness(1.22); transform: translateY(-4px); }
+}
+
+@keyframes pondGlint {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.16); }
+}
+
 @keyframes toastIn {
   from { transform: translateY(8px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
@@ -1987,6 +2735,43 @@ small {
     padding: 10px;
   }
 
+  .farmMap {
+    min-height: 410px;
+  }
+
+  .cropField {
+    left: 8%;
+    top: 48%;
+    width: 38%;
+  }
+
+  .bakeryHouse {
+    right: 7%;
+    width: 28%;
+  }
+
+  .marketStand {
+    right: 12%;
+    bottom: 17%;
+    width: 27%;
+  }
+
+  .feedMill {
+    left: 44%;
+    top: 45%;
+  }
+
+  .coopSite {
+    left: 42%;
+    bottom: 11%;
+  }
+
+  .mapBadge,
+  .lockSign,
+  .signpost {
+    font-size: .64rem;
+  }
+
   .tile {
     border-radius: 12px;
     border-width: 2px;
@@ -2058,6 +2843,37 @@ small {
   .inventoryGrid,
   .inspectorGrid {
     grid-template-columns: 1fr;
+  }
+
+  .farmMap {
+    min-height: 390px;
+  }
+
+  .mapTree {
+    width: 42px;
+  }
+
+  .tree-two,
+  .tree-five {
+    display: none;
+  }
+
+  .cropField {
+    width: 43%;
+    height: 24%;
+  }
+
+  .bakeryHouse {
+    min-width: 98px;
+  }
+
+  .marketStand,
+  .foundation {
+    min-width: 88px;
+  }
+
+  .signpost {
+    left: 36%;
   }
 
   .shopRow,

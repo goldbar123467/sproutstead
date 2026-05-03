@@ -26,7 +26,7 @@ npm run dev -- --port 5173
 - Buy upgrades and confirm locked plots unlock correctly.
 - Use production loops: bakery, feed mill, and animals.
 - Verify recipes consume ingredients and produce goods.
-- Verify the animated map renders and remains responsive once merged.
+- Verify the animated map renders, animates, and scrolls to panels when buildings are clicked.
 - Refresh and confirm progress persists through `localStorage`.
 - Reset the farm and confirm new progression state is cleared.
 
